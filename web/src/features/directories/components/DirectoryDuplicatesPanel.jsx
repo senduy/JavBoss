@@ -11,6 +11,31 @@ import { zh } from '@/utils/i18n'
 
 const GROUPS_PER_PAGE = 100
 
+const modifiedAtFormat = new Intl.DateTimeFormat(zh('zh-CN', 'en-US'), {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+const modifiedAtTitleFormat = new Intl.DateTimeFormat(zh('zh-CN', 'en-US'), {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+})
+
+function parseModifiedAt(value) {
+  if (!value) return null
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1) return null
+  return date
+}
+
 export default function DirectoryDuplicatesPanel({
   directory,
   displayPath,
@@ -377,34 +402,52 @@ export default function DirectoryDuplicatesPanel({
               </div>
               {/* Each row is at least 2.5rem tall; cap the group at ten rows. */}
               <div className="max-h-[25rem] overflow-y-auto">
-                {group.locations.map((loc) => (
-                  <label
-                    key={loc.id}
-                    htmlFor={`duplicate-location-${loc.id}`}
-                    className="flex min-h-10 min-w-0 items-start gap-1 rounded p-0.5 hover:bg-zinc-50 dark:hover:bg-ui-hover"
-                  >
-                    <Checkbox
-                      id={`duplicate-location-${loc.id}`}
-                      size="small"
-                      sx={{ p: 0.5, mt: 0.25 }}
-                      checked={selected.has(loc.id)}
-                      disabled={busy || loc.missing}
-                      onChange={() => toggle(loc.id)}
-                    />
-                    <span className="min-w-0 py-0.5 text-xs leading-4">
-                      <span className="block break-all">{displayPath(loc.path)}</span>
-                      <span className="block break-all text-[11px] leading-4 text-zinc-500 dark:text-ui-faint">
-                        {loc.directory_id === directory.id
-                          ? zh('当前目录', 'Current directory')
-                          : zh(
-                              `其他目录：${displayPath(loc.directory_path)}`,
-                              `Other directory: ${displayPath(loc.directory_path)}`
-                            )}
-                        {loc.missing ? zh(' · 目录不可用', ' · Directory unavailable') : ''}
+                {group.locations.map((loc) => {
+                  const modifiedAt = parseModifiedAt(loc.modified_at)
+                  return (
+                    <label
+                      key={loc.id}
+                      htmlFor={`duplicate-location-${loc.id}`}
+                      className="flex min-h-10 min-w-0 items-start gap-1 rounded p-0.5 hover:bg-zinc-50 dark:hover:bg-ui-hover"
+                    >
+                      <Checkbox
+                        id={`duplicate-location-${loc.id}`}
+                        size="small"
+                        sx={{ p: 0.5, mt: 0.25 }}
+                        checked={selected.has(loc.id)}
+                        disabled={busy || loc.missing}
+                        onChange={() => toggle(loc.id)}
+                      />
+                      <span className="min-w-0 py-0.5 text-xs leading-4">
+                        <span className="block break-all">{displayPath(loc.path)}</span>
+                        <span className="block break-all text-[11px] leading-4 text-zinc-500 dark:text-ui-faint">
+                          {loc.directory_id === directory.id
+                            ? zh('当前目录', 'Current directory')
+                            : zh(
+                                `其他目录：${displayPath(loc.directory_path)}`,
+                                `Other directory: ${displayPath(loc.directory_path)}`
+                              )}
+                          {modifiedAt && (
+                            <>
+                              {' · '}
+                              <span className="whitespace-nowrap break-normal">
+                                {zh('修改时间：', 'Modified: ')}
+                                <time
+                                  dateTime={modifiedAt.toISOString()}
+                                  title={modifiedAtTitleFormat.format(modifiedAt)}
+                                  className="tabular-nums"
+                                >
+                                  {modifiedAtFormat.format(modifiedAt)}
+                                </time>
+                              </span>
+                            </>
+                          )}
+                          {loc.missing ? zh(' · 目录不可用', ' · Directory unavailable') : ''}
+                        </span>
                       </span>
-                    </span>
-                  </label>
-                ))}
+                    </label>
+                  )
+                })}
               </div>
             </fieldset>
           )

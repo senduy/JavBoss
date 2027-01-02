@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"sort"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"javboss/internal/common/logging"
@@ -10,13 +11,14 @@ import (
 )
 
 type duplicateVideoLocation struct {
-	ID            int64  `json:"id"`
-	DirectoryID   int64  `json:"directory_id"`
-	DirectoryPath string `json:"directory_path"`
-	Path          string `json:"path"`
-	Filename      string `json:"filename"`
-	Enabled       bool   `json:"enabled"`
-	Missing       bool   `json:"missing"`
+	ID            int64     `json:"id"`
+	DirectoryID   int64     `json:"directory_id"`
+	DirectoryPath string    `json:"directory_path"`
+	Path          string    `json:"path"`
+	Filename      string    `json:"filename"`
+	ModifiedAt    time.Time `json:"modified_at,omitzero"`
+	Enabled       bool      `json:"enabled"`
+	Missing       bool      `json:"missing"`
 }
 
 type duplicateVideoGroup struct {
@@ -53,9 +55,14 @@ func findDirectoryDuplicates(c *gin.Context) {
 				continue
 			}
 			inSelectedDirectory = inSelectedDirectory || loc.DirectoryID == dir.ID
+			var modifiedAt time.Time
+			if !loc.ModifiedAt.IsZero() {
+				modifiedAt = loc.ModifiedAt.UTC()
+			}
 			candidate := duplicateVideoLocation{
 				ID: loc.ID, DirectoryID: loc.DirectoryID, Path: path, Filename: loc.Filename,
 				DirectoryPath: loc.DirectoryRef.Path,
+				ModifiedAt:    modifiedAt,
 				Enabled:       loc.DirectoryRef.Enabled, Missing: loc.DirectoryRef.Missing,
 			}
 			// Prefer the requested root when overlapping roots index the same path.

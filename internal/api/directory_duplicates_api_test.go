@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	dbpkg "javboss/internal/db"
@@ -60,6 +61,14 @@ func TestDirectoryDuplicates(t *testing.T) {
 	}
 	original := add(0, 0, "original.mp4")
 	copy := add(0, 1, "copy.mp4")
+	originalTime := time.Date(2020, 1, 4, 14, 1, 5, 0, time.UTC)
+	copyTime := time.Date(2025, 7, 13, 12, 48, 30, 0, time.FixedZone("CST", 8*3600))
+	if err := database.Model(&original).Update("modified_at", originalTime).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Model(&copy).Update("modified_at", copyTime).Error; err != nil {
+		t.Fatal(err)
+	}
 	deletedRootCopy := add(0, 2, "deleted-root.mp4")
 	add(0, 3, "offline.mp4")
 	disabledCopy := add(0, 4, "disabled.mp4")
@@ -102,6 +111,38 @@ func TestDirectoryDuplicates(t *testing.T) {
 	}
 	if group.Locations[0].DirectoryPath != root || group.Locations[1].DirectoryPath != dirs[1].Path || group.Locations[3].DirectoryPath != dirs[4].Path {
 		t.Fatalf("missing directory root paths: %+v", group.Locations)
+	}
+	if !group.Locations[0].ModifiedAt.Equal(originalTime) || group.Locations[0].ModifiedAt.Location() != time.UTC {
+		t.Fatalf("original modified_at: %+v", group.Locations[0].ModifiedAt)
+	}
+	if !group.Locations[1].ModifiedAt.Equal(copyTime) || group.Locations[1].ModifiedAt.Location() != time.UTC {
+		t.Fatalf("copy modified_at: %+v", group.Locations[1].ModifiedAt)
+	}
+	if !group.Locations[2].ModifiedAt.IsZero() || !group.Locations[3].ModifiedAt.IsZero() {
+		t.Fatalf("expected zero modified_at for unset locations: %+v", group.Locations)
+	}
+	var raw struct {
+		Groups []struct {
+			Locations []map[string]any `json:"locations"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw.Groups[0].Locations[0]["modified_at"]; !ok {
+		t.Fatalf("missing modified_at for original: %+v", raw.Groups[0].Locations[0])
+	}
+	if _, ok := raw.Groups[0].Locations[1]["modified_at"]; !ok {
+		t.Fatalf("missing modified_at for copy: %+v", raw.Groups[0].Locations[1])
+	}
+	if got, ok := raw.Groups[0].Locations[1]["modified_at"].(string); !ok || got != copyTime.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("copy raw modified_at = %v, want %s", raw.Groups[0].Locations[1]["modified_at"], copyTime.UTC().Format(time.RFC3339Nano))
+	}
+	if _, ok := raw.Groups[0].Locations[2]["modified_at"]; ok {
+		t.Fatalf("unexpected modified_at for zero time offline location: %+v", raw.Groups[0].Locations[2])
+	}
+	if _, ok := raw.Groups[0].Locations[3]["modified_at"]; ok {
+		t.Fatalf("unexpected modified_at for zero time disabled location: %+v", raw.Groups[0].Locations[3])
 	}
 	if response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("missing cache header")
