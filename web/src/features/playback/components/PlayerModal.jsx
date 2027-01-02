@@ -76,6 +76,7 @@ export default function PlayerModal({
   const activePlaybackRef = useRef(null)
   const stopSourceRef = useRef(null)
   const stopSubtitlesRef = useRef(null)
+  const resettingPlayerRef = useRef(false)
   const [videoContainer, setVideoContainer] = useState(null)
   const onEndedRef = useRef(null)
   const panelActions = useRef({})
@@ -464,6 +465,7 @@ export default function PlayerModal({
     window.addEventListener('keydown', handleKeyDown, true)
 
     const handleVolumeChange = () => {
+      if (resettingPlayerRef.current) return
       try {
         localStorage.setItem(VOLUME_STORAGE_KEY, String(player.volume()))
       } catch {
@@ -578,13 +580,20 @@ export default function PlayerModal({
       player.controls(false)
       // Unload the old source and its handler even if the next info request fails.
       // reset() keeps the player/fullscreen container but resets audio and rate settings.
+      // Video.js synchronously fires volumechange at 1.0 during reset(), while restoring
+      // volume only queues an async DOM event that may not fire before dispose().
       const volume = player.volume()
       const muted = player.muted()
       const playbackRate = player.playbackRate()
-      player.reset()
-      player.volume(volume)
-      player.muted(muted)
-      player.playbackRate(playbackRate)
+      resettingPlayerRef.current = true
+      try {
+        player.reset()
+        player.volume(volume)
+        player.muted(muted)
+        player.playbackRate(playbackRate)
+      } finally {
+        resettingPlayerRef.current = false
+      }
     }
     stopSourceRef.current = stop
     return stop
