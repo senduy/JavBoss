@@ -19,6 +19,7 @@ import ResourceDashboard from '@/features/settings/components/ResourceDashboard'
 import AppUpdateSettings from '@/features/settings/components/AppUpdateSettings'
 import AppearanceSettings from '@/features/settings/components/AppearanceSettings'
 import TitleTranslationToolSettings from '@/features/settings/components/TitleTranslationToolSettings'
+import JellyfinSettings from '@/features/settings/components/JellyfinSettings'
 import { downloadFFmpeg, fetchTools } from '@/features/settings/api'
 import { parsePlayerHotkeys } from '@/utils/playerHotkeys'
 import { zh } from '@/utils/i18n'
@@ -154,6 +155,13 @@ export default function GlobalSettingsModal({
   onSaveProxySettings,
   allowLANAccess = false,
   onSaveAllowLANAccess,
+  jellyfinEnabled = false,
+  jellyfinPort = 8096,
+  jellyfinRunning = false,
+  jellyfinError = '',
+  jellyfinLanUrls = [],
+  jellyfinUsername = 'admin',
+  onSaveJellyfinSettings,
   defaultPlayer,
   onSaveDefaultPlayer,
   subtitleEnabled = false,
@@ -729,6 +737,16 @@ export default function GlobalSettingsModal({
   const renderNetworkPanel = () => (
     <div className="space-y-5">
       {renderLANAccessPanel()}
+      <JellyfinSettings
+        jellyfinEnabled={jellyfinEnabled}
+        jellyfinPort={jellyfinPort}
+        jellyfinRunning={jellyfinRunning}
+        jellyfinError={jellyfinError}
+        jellyfinLanUrls={jellyfinLanUrls}
+        jellyfinUsername={jellyfinUsername}
+        onSaveJellyfinSettings={onSaveJellyfinSettings}
+        onToast={onToast}
+      />
       {renderProxyPanel()}
     </div>
   )

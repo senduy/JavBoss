@@ -8,6 +8,7 @@ import { zh } from '@/utils/i18n'
 import { processDirectory, scanDirectory, stopDirectoryScan } from '@/features/directories/api'
 import { updateConfig } from '@/features/settings/api'
 import { normalizeDefaultPlayer } from '@/features/playback/model'
+import { parseJellyfinConfig } from '@/features/settings/jellyfinConfig'
 
 export default function GlobalSettings({ onToast, open, onClose, initialSection }) {
   const {
@@ -36,6 +37,7 @@ export default function GlobalSettings({ onToast, open, onClose, initialSection 
   } = usePlaybackCapabilities()
   const { changePassword, logout } = useAuth()
   const initialViewMode = normalizeInitialViewMode(config?.initial_view_mode)
+  const jellyfin = parseJellyfinConfig(config)
 
   return (
     <GlobalSettingsModal
@@ -104,6 +106,16 @@ export default function GlobalSettings({ onToast, open, onClose, initialSection 
       allowLANAccess={configFlag(config?.allow_lan_access)}
       onSaveAllowLANAccess={async (enabled) => {
         const cfg = await updateConfig({ allow_lan_access: Boolean(enabled) })
+        useStore.setState({ config: cfg })
+      }}
+      jellyfinEnabled={jellyfin.enabled}
+      jellyfinPort={jellyfin.port}
+      jellyfinRunning={jellyfin.running}
+      jellyfinError={jellyfin.error}
+      jellyfinLanUrls={jellyfin.lanUrls}
+      jellyfinUsername={jellyfin.username}
+      onSaveJellyfinSettings={async (payload) => {
+        const cfg = await updateConfig(payload)
         useStore.setState({ config: cfg })
       }}
       subtitleEnabled={configFlag(config?.subtitle_auto_download)}
