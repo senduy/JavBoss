@@ -29,14 +29,51 @@ test(
       )
     assert.equal(await evaluate(`document.querySelector('#duplicate-location-23').disabled`), false)
     assert.ok(
-      await evaluate(
-        `document.querySelector('#duplicate-location-12').closest('label').textContent.includes('Other directory: /backup')`
-      )
+      await evaluate(`(() => {
+        const format = (iso, withSeconds) => new Intl.DateTimeFormat('en-US', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          ...(withSeconds ? { second: '2-digit' } : {}),
+          hourCycle: 'h23',
+        }).format(new Date(iso));
+        const label = document.querySelector('#duplicate-location-11').closest('label');
+        const time = label.querySelector('time');
+        return label.textContent.includes('Current directory') &&
+          label.textContent.includes('Modified: ') &&
+          time?.dateTime === '2020-01-04T14:01:05.000Z' &&
+          time.textContent === format('2020-01-04T14:01:05Z', false) &&
+          time.title === format('2020-01-04T14:01:05Z', true);
+      })()`)
     )
     assert.ok(
-      await evaluate(
-        `document.querySelector('#duplicate-location-23').closest('label').textContent.includes('Other directory: /disabled')`
-      )
+      await evaluate(`(() => {
+        const label = document.querySelector('#duplicate-location-12').closest('label');
+        const time = label.querySelector('time');
+        return label.textContent.includes('Other directory: /backup') &&
+          label.textContent.includes('Modified: ') &&
+          time?.dateTime === '2025-07-13T04:48:30.000Z';
+      })()`)
+    )
+    assert.ok(
+      await evaluate(`(() => {
+        const label = document.querySelector('#duplicate-location-22').closest('label');
+        const time = label.querySelector('time');
+        return label.textContent.includes('Other directory: /offline') &&
+          label.textContent.includes('Modified: ') &&
+          label.textContent.includes('Directory unavailable') &&
+          time?.dateTime === '2023-03-02T16:20:00.000Z';
+      })()`)
+    )
+    assert.ok(
+      await evaluate(`(() => {
+        const label = document.querySelector('#duplicate-location-23').closest('label');
+        return label.textContent.includes('Other directory: /disabled') &&
+          !label.textContent.includes('Modified:') &&
+          label.querySelector('time') === null;
+      })()`)
     )
 
     assert.equal(
@@ -162,6 +199,17 @@ test(
           `(() => { const rect = document.querySelector('[aria-labelledby="directory-duplicates-title"]').getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight; })()`
         )
       )
+      if (width === 1280) {
+        assert.ok(
+          await evaluate(`(() => {
+            return ['#duplicate-location-12', '#duplicate-location-21'].every((selector) => {
+              const label = document.querySelector(selector).closest('label');
+              return label.querySelector('time') !== null && label.getBoundingClientRect().height <= 40;
+            });
+          })()`),
+          'rows with modified_at stay within 40px on desktop'
+        )
+      }
     }
     await evaluate(`window.failLookup = true; ${button('Refresh')}.click()`)
     await waitFor(`document.querySelector('[role="alert"]')?.textContent === 'Lookup failed'`)
@@ -584,7 +632,7 @@ test(
       {id:31, directory_id:1, path:'/videos/a-very-long-parent-directory/x.mp4'},
       {id:32, directory_id:1, path:'/videos/long-name.mp4'},
       {id:33, directory_id:2, path:'/backup/z.m'},
-      {id:34, directory_id:1, path:'/videos/a', missing:true},
+      {id:34, directory_id:1, path:'/videos/a', missing:true, modified_at:'0001-01-01T00:00:00Z'},
     ]},
     {video_id: 4, size: 1024, duration_sec: 60, locations: [
       {id:41, directory_id:1, path:'/videos/甲乙.mp4'},
@@ -599,6 +647,12 @@ test(
       `document.querySelector('#directory-process-duplicates').click(); [...document.querySelectorAll('button')].find(b => b.textContent === 'Next').click()`
     )
     await waitFor(`document.querySelector('#duplicate-location-31')`)
+    assert.ok(
+      await evaluate(`(() => {
+        const label = document.querySelector('#duplicate-location-34').closest('label');
+        return !label.textContent.includes('Modified:') && label.querySelector('time') === null;
+      })()`)
+    )
     const selectedIDs = () =>
       evaluate(
         `[...document.querySelectorAll('[id^="duplicate-location-"]:checked')].map(el => el.id)`
