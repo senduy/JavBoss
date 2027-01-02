@@ -186,6 +186,38 @@ func (store *Store) GetActiveVideoLocation(ctx context.Context, videoID, locatio
 	return store.getVideoLocation(ctx, videoID, locationID, false)
 }
 
+// GetActiveVideoForLocationID returns a video-shaped row for an active location ID.
+func (store *Store) GetActiveVideoForLocationID(ctx context.Context, locationID int64) (*models.Video, error) {
+	if locationID <= 0 {
+		return nil, errors.New("location id must be positive")
+	}
+	var loc models.VideoLocation
+	err := store.conn.WithContext(ctx).
+		Model(&models.VideoLocation{}).
+		Joins("JOIN directory ON directory.id = video_location.directory_id").
+		Where("video_location.id = ?", locationID).
+		Where(activeDirectoryWhereSQL("directory")).
+		Preload("DirectoryRef").
+		Preload("Video").
+		Preload("Video.Tags").
+		First(&loc).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get active video for location %d: %w", locationID, err)
+	}
+	if loc.Video.ID == 0 {
+		return nil, nil
+	}
+	locs := []models.VideoLocation{loc}
+	if err := store.hydrateLocationJavs(ctx, locs); err != nil {
+		return nil, err
+	}
+	video := videoFromLocation(locs[0])
+	return &video, nil
+}
+
 // GetVideoLocationForDeletion includes disabled roots, while excluding deleted roots.
 func (store *Store) GetVideoLocationForDeletion(ctx context.Context, videoID, locationID int64) (*models.VideoLocation, error) {
 	return store.getVideoLocation(ctx, videoID, locationID, true)

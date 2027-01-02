@@ -17,6 +17,8 @@ type testDependencies struct {
 
 func newTestDependencies() *testDependencies {
 	setLANAccessUpdater(nil)
+	SetJellyfinUpdater(nil)
+	SetJellyfinStatusProvider(nil)
 	return &testDependencies{}
 }
 func (d *testDependencies) bindDatabase(t *testing.T) {

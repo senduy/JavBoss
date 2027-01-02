@@ -253,6 +253,25 @@ func (store *Store) ListJavFavoriteGroups(ctx context.Context, entityType string
 	return groups, nil
 }
 
+// GetJavFavoriteGroup returns a favorite group matching entityType and ID, or nil when absent.
+func (store *Store) GetJavFavoriteGroup(ctx context.Context, entityType string, id int64) (*models.JavFavoriteGroup, error) {
+	entityType, err := normalizeJavFavoriteEntityType(entityType)
+	if err != nil {
+		return nil, err
+	}
+	if id <= 0 {
+		return nil, errors.New("favorite group id must be positive")
+	}
+	var group models.JavFavoriteGroup
+	if err := store.conn.WithContext(ctx).Where("id = ? AND entity_type = ?", id, entityType).First(&group).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get jav favorite group %d: %w", id, err)
+	}
+	return &group, nil
+}
+
 // CreateJavFavoriteGroup creates a favorite group or returns the existing group with the same name and entity type.
 func (store *Store) CreateJavFavoriteGroup(ctx context.Context, entityType, name string) (*models.JavFavoriteGroup, error) {
 	entityType, err := normalizeJavFavoriteEntityType(entityType)

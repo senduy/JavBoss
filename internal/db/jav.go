@@ -195,14 +195,16 @@ func ValidJavFavoriteRating(rating float64) bool {
 
 // JavSearchFilters contains optional filters for a JAV list query.
 type JavSearchFilters struct {
-	StudioID        int64
-	SeriesID        int64
-	NoSeries        bool
-	SoloOnly        bool
-	ActorCounts     []int64
-	MovieType       string
-	FavoriteGroupID int64
-	FavoriteRatings []float64
+	StudioID           int64
+	SeriesID           int64
+	NoSeries           bool
+	SoloOnly           bool
+	ActorCounts        []int64
+	MovieType          string
+	FavoriteGroupID    int64
+	FavoriteRatings    []float64
+	VROnly             bool
+	SearchMatchIdolIDs []int64
 }
 
 // SearchJavWithPrefix lists Jav metadata filtered by an exact code prefix plus other filters.
@@ -1201,7 +1203,18 @@ func (store *Store) buildJavFilter(ctx context.Context, idolIDs []int64, tagIDs 
 	q = q.Where("EXISTS (?)", store.visibleJavLocations(ctx, directoryIDs).Select("1"))
 	if search != "" {
 		like := fmt.Sprintf("%%%s%%", search)
-		q = q.Where("code LIKE ? OR title LIKE ? OR zh_title LIKE ?", like, like, like)
+		clauses := []string{"jav.code LIKE ?", "jav.title LIKE ?", "jav.zh_title LIKE ?"}
+		args := []any{like, like, like}
+		if simplified := util.SimplifyChineseName(search); simplified != "" && simplified != search {
+			simpLike := fmt.Sprintf("%%%s%%", simplified)
+			clauses = append(clauses, "jav.title LIKE ?", "jav.zh_title LIKE ?")
+			args = append(args, simpLike, simpLike)
+		}
+		if len(filters.SearchMatchIdolIDs) > 0 {
+			clauses = append(clauses, "EXISTS (SELECT 1 FROM jav_idol_map jim_search WHERE jim_search.jav_id = jav.id AND jim_search.jav_idol_id IN ?)")
+			args = append(args, filters.SearchMatchIdolIDs)
+		}
+		q = q.Where("("+strings.Join(clauses, " OR ")+")", args...)
 	}
 	if filters.StudioID == 0 {
 		q = q.Where("studio_id IS NULL")
@@ -1231,6 +1244,9 @@ func (store *Store) buildJavFilter(ctx context.Context, idolIDs []int64, tagIDs 
 		q = q.Where("jav.is_uncensored = ?", true)
 	case "unknown":
 		q = q.Where("jav.is_uncensored IS NULL")
+	}
+	if filters.VROnly {
+		q = applyJavVRFilter(q, visibleTagProviders, directoryIDs)
 	}
 	actorCounts := filters.ActorCounts
 	if len(actorCounts) == 0 && filters.SoloOnly {
@@ -2208,6 +2224,26 @@ func (store *Store) GetJavIdolSummary(ctx context.Context, idolID int64, directo
 		return nil, err
 	}
 	return &items[0], nil
+}
+
+// GetJavIdolByName looks up an idol by primary name, Chinese name, or alias (case-insensitive).
+func (store *Store) GetJavIdolByName(ctx context.Context, name string) (*models.JavIdol, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var idol models.JavIdol
+	err := store.conn.WithContext(ctx).
+		Where("LOWER(name) = LOWER(?) OR (chinese_name <> '' AND LOWER(chinese_name) = LOWER(?)) OR EXISTS (SELECT 1 FROM jav_idol_alias jia WHERE jia.jav_idol_id = jav_idol.id AND LOWER(jia.alias) = LOWER(?))", trimmed, trimmed, trimmed).
+		Order("id ASC").
+		First(&idol).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get jav idol by name: %w", err)
+	}
+	return &idol, nil
 }
 
 // ResolveJavIdols returns lightweight idol labels for URL/filter display.

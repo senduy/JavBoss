@@ -2,11 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"javboss/internal/common"
 	"javboss/internal/common/logging"
 	dbpkg "javboss/internal/db"
 	"javboss/internal/jav/scrape"
 	"javboss/internal/jav/translation"
+	"javboss/internal/jellyfin"
 	"javboss/internal/mpv"
 	"javboss/internal/util"
 	"net"
@@ -128,6 +130,8 @@ func updateConfig(c *gin.Context) {
 		DefaultPlayer             string                     `json:"default_player"`
 		InitialViewMode           string                     `json:"initial_view_mode"`
 		AllowLANAccess            *bool                      `json:"allow_lan_access"`
+		JellyfinEnabled           *bool                      `json:"jellyfin_enabled"`
+		JellyfinPort              *int                       `json:"jellyfin_port"`
 		ProxyHost                 *string                    `json:"proxy_host"`
 		ProxyMode                 *string                    `json:"proxy_mode"`
 		ProxyPort                 *int                       `json:"proxy_port"`
@@ -409,6 +413,17 @@ func updateConfig(c *gin.Context) {
 	if req.AllowLANAccess != nil {
 		entries["allow_lan_access"] = strconv.FormatBool(*req.AllowLANAccess)
 	}
+	if req.JellyfinEnabled != nil {
+		entries[jellyfin.ConfigKeyEnabled] = strconv.FormatBool(*req.JellyfinEnabled)
+	}
+	if req.JellyfinPort != nil {
+		port := *req.JellyfinPort
+		if port < 1 || port > 65535 {
+			respondLocalizedError(c, http.StatusBadRequest, "Jellyfin 端口必须在 1-65535 之间", "Jellyfin port must be between 1 and 65535")
+			return
+		}
+		entries[jellyfin.ConfigKeyPort] = strconv.Itoa(port)
+	}
 	if req.ProxyPort != nil {
 		port := *req.ProxyPort
 		if port <= 0 {
@@ -625,6 +640,26 @@ func updateConfig(c *gin.Context) {
 	}
 
 	saveConfig := func() error { return dbpkg.Default().UpsertConfig(c.Request.Context(), entries) }
+	if req.JellyfinEnabled != nil || req.JellyfinPort != nil {
+		currentCfg, err := dbpkg.Default().ListConfig(c.Request.Context())
+		if err != nil {
+			logging.Error("load config for jellyfin update error: %v", err)
+			respondLocalizedError(c, http.StatusInternalServerError, "读取配置失败", "Failed to load configuration")
+			return
+		}
+		nextEnabled := jellyfin.ParseEnabled(currentCfg[jellyfin.ConfigKeyEnabled])
+		if req.JellyfinEnabled != nil {
+			nextEnabled = *req.JellyfinEnabled
+		}
+		nextPort := jellyfin.ParsePort(currentCfg[jellyfin.ConfigKeyPort])
+		if req.JellyfinPort != nil {
+			nextPort = *req.JellyfinPort
+		}
+		innerSave := saveConfig
+		saveConfig = func() error {
+			return updateJellyfinConfig(nextEnabled, nextPort, innerSave)
+		}
+	}
 	var saveErr error
 	if req.AllowLANAccess != nil {
 		saveErr = updateLANAccess(*req.AllowLANAccess, saveConfig)
@@ -633,6 +668,10 @@ func updateConfig(c *gin.Context) {
 	}
 	if saveErr != nil {
 		logging.Error("update config error: %v", saveErr)
+		if errors.Is(saveErr, jellyfin.ErrBindFailed) {
+			respondLocalizedError(c, http.StatusInternalServerError, "Jellyfin 端口绑定失败，可能已被占用", "Failed to bind Jellyfin port; it may already be in use")
+			return
+		}
 		respondLocalizedError(c, http.StatusInternalServerError, "保存或应用配置失败", "Failed to save or apply configuration")
 		return
 	}
@@ -689,6 +728,20 @@ func updateConfig(c *gin.Context) {
 func applyRuntimeConfigFields(cfg map[string]string, remoteAddr string) {
 	cfg["app_version"] = common.Version
 	translation.PublicConfig(cfg)
+	jellyfin.PublicConfig(cfg)
+	running, runtimePort, runtimeErr := jellyfinRuntimeStatus()
+	displayPort := jellyfin.ParsePort(cfg[jellyfin.ConfigKeyPort])
+	if runtimePort > 0 && running {
+		displayPort = runtimePort
+	}
+	cfg["jellyfin_running"] = strconv.FormatBool(running)
+	cfg["jellyfin_error"] = runtimeErr
+	cfg["jellyfin_username"] = jellyfin.DefaultUsername
+	if rawURLs, err := json.Marshal(jellyfin.LANURLs(displayPort)); err == nil {
+		cfg["jellyfin_lan_urls"] = string(rawURLs)
+	} else {
+		cfg["jellyfin_lan_urls"] = "[]"
+	}
 	cfg["jav_title_translation_default_prompt"] = translation.DefaultPrompt
 	if strings.TrimSpace(cfg["jav_title_translation_prompt"]) == "" {
 		cfg["jav_title_translation_prompt"] = translation.DefaultPrompt

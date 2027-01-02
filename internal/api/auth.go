@@ -37,6 +37,9 @@ var (
 	errInvalidCredentials = errors.New("invalid credentials")
 	errLoginLocked        = errors.New("login temporarily locked")
 	errInvalidSession     = errors.New("invalid session")
+
+	ErrInvalidCredentials = errInvalidCredentials
+	ErrLoginLocked        = errLoginLocked
 )
 
 type authSession struct {
@@ -130,9 +133,35 @@ func (a *AuthService) Login(ctx context.Context, client, password string) (strin
 	defer a.mu.Unlock()
 
 	now := a.now()
+	if retryAfter, err := a.verifyPasswordLocked(now, client, password); err != nil {
+		return "", retryAfter, err
+	}
+	return a.newSessionLocked(ctx, now)
+}
+
+// VerifyPassword validates the password using the same lockout tracking as Login
+// without creating a browser cookie session.
+func (a *AuthService) VerifyPassword(client, password string) (uint64, time.Duration, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if retryAfter, err := a.verifyPasswordLocked(a.now(), client, password); err != nil {
+		return 0, retryAfter, err
+	}
+	return a.sessionVersion, 0, nil
+}
+
+// SessionVersion returns the current credential session version.
+func (a *AuthService) SessionVersion() uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sessionVersion
+}
+
+func (a *AuthService) verifyPasswordLocked(now time.Time, client, password string) (time.Duration, error) {
 	attempt := a.attempts[client]
 	if now.Before(attempt.lockedUntil) {
-		return "", attempt.lockedUntil.Sub(now), errLoginLocked
+		return attempt.lockedUntil.Sub(now), errLoginLocked
 	}
 	if bcrypt.CompareHashAndPassword([]byte(a.passwordHash), []byte(password)) != nil {
 		attempt.failures++
@@ -142,12 +171,12 @@ func (a *AuthService) Login(ctx context.Context, client, password string) (strin
 		}
 		a.attempts[client] = attempt
 		if now.Before(attempt.lockedUntil) {
-			return "", loginLockout, errLoginLocked
+			return loginLockout, errLoginLocked
 		}
-		return "", 0, errInvalidCredentials
+		return 0, errInvalidCredentials
 	}
 	delete(a.attempts, client)
-	return a.newSessionLocked(ctx, now)
+	return 0, nil
 }
 
 func (a *AuthService) Logout(ctx context.Context, token string) error {

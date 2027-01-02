@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"javboss/internal/common"
 	dbpkg "javboss/internal/db"
+	"javboss/internal/jellyfin"
 	"javboss/internal/util"
 
 	"github.com/gin-gonic/gin"
@@ -657,5 +659,95 @@ func TestBrowserResumePlaybackSettingPersists(t *testing.T) {
 				t.Fatalf("resume=%q, want %q", config["browser_player_resume_playback"], value)
 			}
 		})
+	}
+}
+
+func TestJellyfinConfigValidationRedactionAndRollback(t *testing.T) {
+	deps := newTestDependencies()
+	auth := testAuthService(deps, t)
+
+	if err := dbpkg.Default().UpsertConfig(context.Background(), map[string]string{
+		"jellyfin_token_secret": "super-secret-hex-value",
+	}); err != nil {
+		t.Fatalf("seed secret: %v", err)
+	}
+
+	running, boundPort, failUpdate := false, 8096, false
+	previousUpdater := SetJellyfinUpdater(func(enabled bool, port int, save func() error) error {
+		if failUpdate {
+			return fmt.Errorf("%w: address already in use", jellyfin.ErrBindFailed)
+		}
+		if err := save(); err != nil {
+			return err
+		}
+		running = enabled
+		boundPort = port
+		return nil
+	})
+	t.Cleanup(func() { jellyfinUpdater.Store(previousUpdater) })
+	previousStatus := SetJellyfinStatusProvider(func() (bool, int, string) {
+		return running, boundPort, ""
+	})
+	t.Cleanup(func() { jellyfinStatusSource.Store(previousStatus) })
+
+	router := NewRouter("", auth)
+	login := performRequest(router, http.MethodPost, "/auth/login", []byte(`{"password":"admin"}`), "http://example.com", nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login status=%d body=%s", login.Code, login.Body)
+	}
+	cookie := responseCookie(t, login, authSessionCookie)
+
+	send := func(method, body string, wantStatus int) map[string]string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/config", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != wantStatus {
+			t.Fatalf("%s %s status=%d body=%s", method, body, rec.Code, rec.Body)
+		}
+		var out map[string]string
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+
+	// Secret must never be exposed in GET /config.
+	initial := send(http.MethodGet, "", http.StatusOK)
+	if _, leaked := initial["jellyfin_token_secret"]; leaked {
+		t.Fatal("jellyfin_token_secret leaked in GET /config")
+	}
+	if initial["jellyfin_enabled"] != "false" || initial["jellyfin_port"] != "8096" || initial["jellyfin_username"] != "admin" {
+		t.Fatalf("unexpected defaults: %+v", initial)
+	}
+
+	// Invalid ports are rejected with 400.
+	send(http.MethodPatch, `{"jellyfin_port":0}`, http.StatusBadRequest)
+	send(http.MethodPatch, `{"jellyfin_port":70000}`, http.StatusBadRequest)
+
+	// Enabling and setting port applies live and redacts secret.
+	updated := send(http.MethodPatch, `{"jellyfin_enabled":true,"jellyfin_port":9096}`, http.StatusOK)
+	if _, leaked := updated["jellyfin_token_secret"]; leaked {
+		t.Fatal("jellyfin_token_secret leaked in PATCH /config")
+	}
+	if !running || boundPort != 9096 || updated["jellyfin_running"] != "true" || updated["jellyfin_port"] != "9096" {
+		t.Fatalf("running=%v port=%d resp=%+v", running, boundPort, updated)
+	}
+
+	// Failed bind leaves DB config unchanged and returns a clean localized message.
+	failUpdate = true
+	errBody := send(http.MethodPatch, `{"jellyfin_port":9097}`, http.StatusInternalServerError)
+	if strings.Contains(errBody["error_zh"], "address already in use") || strings.Contains(errBody["error_en"], "address already in use") {
+		t.Fatalf("raw internal error leaked: %+v", errBody)
+	}
+	if !strings.Contains(errBody["error_zh"], "Jellyfin 端口绑定失败") || !strings.Contains(errBody["error_en"], "Failed to bind Jellyfin port") {
+		t.Fatalf("unexpected localized bind error: %+v", errBody)
+	}
+	stored, err := dbpkg.Default().ListConfig(context.Background())
+	if err != nil {
+		t.Fatalf("list config: %v", err)
+	}
+	if stored["jellyfin_port"] != "9096" {
+		t.Fatalf("stored jellyfin_port=%q after failed bind, want 9096", stored["jellyfin_port"])
 	}
 }

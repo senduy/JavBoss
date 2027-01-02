@@ -29,6 +29,7 @@ import (
 	"javboss/internal/jav/enrichment"
 	"javboss/internal/jav/scrape"
 	"javboss/internal/jav/translation"
+	"javboss/internal/jellyfin"
 	"javboss/internal/mpv"
 	"javboss/internal/update"
 	"javboss/internal/util"
@@ -269,6 +270,21 @@ func run() int {
 		return 1
 	}
 
+	jellyfinHandler, err := jellyfin.NewHandler(ctx, store, jellyfinAuthAdapter{auth: authService})
+	if err != nil {
+		logger.Printf("initialize jellyfin handler: %v", err)
+		return 1
+	}
+	jellyfinManager := jellyfin.NewManager(jellyfinHandler)
+	api.SetJellyfinUpdater(jellyfinManager.Update)
+	api.SetJellyfinStatusProvider(jellyfinManager.Status)
+	defer func() {
+		api.SetJellyfinUpdater(nil)
+		api.SetJellyfinStatusProvider(nil)
+		jellyfinManager.Close()
+	}()
+	jellyfinManager.Start(ctx, jellyfin.ParseEnabled(runtimeCfg[jellyfin.ConfigKeyEnabled]), jellyfin.ParsePort(runtimeCfg[jellyfin.ConfigKeyPort]))
+
 	listenAddr, err := serverListenAddr(baseDir, allowLANAccess, portOverride)
 	if err != nil {
 		logger.Printf("resolve listen address: %v", err)
@@ -301,6 +317,25 @@ func run() int {
 		return 1
 	}
 	return 0
+}
+
+type jellyfinAuthAdapter struct {
+	auth *api.AuthService
+}
+
+func (adapter jellyfinAuthAdapter) VerifyPassword(client, password string) (uint64, time.Duration, error) {
+	version, retryAfter, err := adapter.auth.VerifyPassword(client, password)
+	if errors.Is(err, api.ErrLoginLocked) {
+		return 0, retryAfter, jellyfin.ErrLoginLocked
+	}
+	if errors.Is(err, api.ErrInvalidCredentials) {
+		return 0, 0, jellyfin.ErrInvalidCredentials
+	}
+	return version, retryAfter, err
+}
+
+func (adapter jellyfinAuthAdapter) SessionVersion() uint64 {
+	return adapter.auth.SessionVersion()
 }
 
 func shouldRunClientMode(serverURL string) bool {

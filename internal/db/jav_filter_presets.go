@@ -181,6 +181,21 @@ func (store *Store) ListJavFilterPresets(ctx context.Context) (*JavFilterPresetL
 	return &list, nil
 }
 
+// GetJavFilterPreset returns a saved JAV filter preset by ID, or nil when absent.
+func (store *Store) GetJavFilterPreset(ctx context.Context, id int64) (*models.JavFilterPreset, error) {
+	if id <= 0 {
+		return nil, errors.New("preset id must be positive")
+	}
+	var preset models.JavFilterPreset
+	if err := store.conn.WithContext(ctx).First(&preset, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get jav filter preset %d: %w", id, err)
+	}
+	return &preset, nil
+}
+
 func moveJavPresetReferencesTx(tx *gorm.DB, entity string, canonicalID int64, sourceIDs []int64) error {
 	var presets []models.JavFilterPreset
 	if err := tx.Find(&presets).Error; err != nil {

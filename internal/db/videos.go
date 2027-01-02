@@ -82,6 +82,7 @@ func (store *Store) ListVideos(ctx context.Context, limit, offset int, tagNames 
 	query = applyDirectoryFilter(query, "video_location", directoryIDs)
 	query = applyVideoSubdirectoryFilter(query, filters)
 	query = applyVideoTagIDs(query, filters)
+	query = applyVideoVRFilter(query, filters)
 	if useExpr {
 		query = query.Order(clause.OrderBy{Expression: orderExpr})
 	} else {
@@ -148,6 +149,7 @@ func (store *Store) CountVideos(ctx context.Context, tagNames []string, search s
 		base = applyDirectoryFilter(base, "video_location", directoryIDs)
 		base = applyVideoSubdirectoryFilter(base, filters)
 		base = applyVideoTagIDs(base, filters)
+		base = applyVideoVRFilter(base, filters)
 		if like != "" {
 			base = base.Where("video_location.filename LIKE ? COLLATE NOCASE", like)
 		}
@@ -173,6 +175,7 @@ func (store *Store) CountVideos(ctx context.Context, tagNames []string, search s
 	sub = applyDirectoryFilter(sub, "video_location", directoryIDs)
 	sub = applyVideoSubdirectoryFilter(sub, filters)
 	sub = applyVideoTagIDs(sub, filters)
+	sub = applyVideoVRFilter(sub, filters)
 
 	if like != "" {
 		sub = sub.Where("video_location.filename LIKE ? COLLATE NOCASE", like)

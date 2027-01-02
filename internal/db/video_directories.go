@@ -17,6 +17,7 @@ type VideoFilter struct {
 	HideJav      bool
 	Subdirectory string
 	TagIDs       []int64
+	VROnly       bool
 }
 
 // IDs remain stable across renames. Each ID must match, including unknown IDs.
