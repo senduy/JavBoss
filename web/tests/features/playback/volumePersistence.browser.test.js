@@ -8,6 +8,7 @@ test(
   async (t) => {
     const { origin, command, evaluate, waitFor, reloadPage } = await openBrowser(t, {
       cacheDir: 'node_modules/.vite-volume-persistence-test',
+      chromeArgs: ['--autoplay-policy=no-user-gesture-required'],
     })
     const installMedia = async () => {
       await waitFor(`document.querySelector('#root > button')`)
@@ -89,7 +90,45 @@ test(
     await open()
     assert.equal(await evaluate(`${player}.volume()`), 0)
 
-    // 6. Close and ensure no runtime errors occurred.
+    // 6. Close while actively playing (without pausing first), verify volume and mute persist.
+    await evaluate(`${player}.muted(false); ${player}.volume(0.25); ${player}.play()`)
+    await waitFor(
+      `!${player}.paused() && localStorage.getItem('javboss.player.volume') === '0.25' && localStorage.getItem('javboss.player.muted') === 'false'`
+    )
+    await close()
+    assert.equal(await evaluate(`localStorage.getItem('javboss.player.volume')`), '0.25')
+    assert.equal(await evaluate(`localStorage.getItem('javboss.player.muted')`), 'false')
+    await open()
+    assert.equal(await evaluate(`${player}.volume()`), 0.25)
+    assert.equal(await evaluate(`${player}.muted()`), false)
+
+    // 7. Mute via speaker toggle at 100% volume, close, and reopen keeping muted state.
+    await evaluate(`${player}.volume(1)`)
+    await waitFor(`localStorage.getItem('javboss.player.volume') === '1'`)
+    await evaluate(`document.querySelector('.vjs-mute-control').click()`)
+    await waitFor(`localStorage.getItem('javboss.player.muted') === 'true'`)
+    assert.equal(
+      await evaluate(`document.querySelector('.vjs-volume-bar').getAttribute('aria-valuenow')`),
+      '0'
+    )
+    await close()
+    assert.equal(await evaluate(`localStorage.getItem('javboss.player.muted')`), 'true')
+    await open()
+    assert.equal(await evaluate(`${player}.muted()`), true)
+    assert.equal(await evaluate(`${player}.volume()`), 1)
+    assert.equal(
+      await evaluate(`document.querySelector('.vjs-volume-bar').getAttribute('aria-valuenow')`),
+      '0'
+    )
+
+    // 8. Adjusting volume via hotkey while muted unmutes cleanly.
+    await press('q')
+    await waitFor(
+      `localStorage.getItem('javboss.player.muted') === 'false' && Math.abs(Number(localStorage.getItem('javboss.player.volume')) - 0.95) < 1e-6`
+    )
+    assert.equal(await evaluate(`${player}.muted()`), false)
+
+    // 9. Close and ensure no runtime errors occurred.
     await close()
     assert.deepEqual(await evaluate('window.appErrors'), [])
   }
