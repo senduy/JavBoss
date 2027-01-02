@@ -52,7 +52,27 @@ registerTimeDisplay(videojs)
 registerPreviewDisplay(videojs)
 
 const VOLUME_STORAGE_KEY = 'javboss.player.volume'
+const MUTED_STORAGE_KEY = 'javboss.player.muted'
 const SUBTITLE_RESULT_DURATION_MS = 3000
+
+function readSavedVolume() {
+  try {
+    const raw = localStorage.getItem(VOLUME_STORAGE_KEY)
+    if (raw == null) return null
+    const value = Number.parseFloat(raw)
+    return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : null
+  } catch {
+    return null
+  }
+}
+
+function readSavedMuted() {
+  try {
+    return localStorage.getItem(MUTED_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 function formatSignedAmount(amount) {
   return amount > 0 ? `+${amount}` : String(amount)
@@ -77,6 +97,7 @@ export default function PlayerModal({
   const stopSourceRef = useRef(null)
   const stopSubtitlesRef = useRef(null)
   const resettingPlayerRef = useRef(false)
+  const audioStateRef = useRef({ volume: 1, muted: false })
   const [videoContainer, setVideoContainer] = useState(null)
   const onEndedRef = useRef(null)
   const panelActions = useRef({})
@@ -337,19 +358,18 @@ export default function PlayerModal({
       subtitleSettings.close()
     }
     playerEl.addEventListener('click', closeSubtitleSettingsOutside, true)
-    const savedVolume = (() => {
-      try {
-        const raw = localStorage.getItem(VOLUME_STORAGE_KEY)
-        if (raw == null) return null
-        const value = Number.parseFloat(raw)
-        return Number.isFinite(value) ? value : null
-      } catch {
-        return null
-      }
-    })()
-
+    resettingPlayerRef.current = false
+    const savedVolume = readSavedVolume()
+    const savedMuted = readSavedMuted()
+    audioStateRef.current = {
+      volume: savedVolume ?? 1,
+      muted: savedMuted,
+    }
     if (savedVolume != null) {
-      player.volume(Math.min(1, Math.max(0, savedVolume)))
+      player.volume(savedVolume)
+    }
+    if (savedMuted) {
+      player.muted(true)
     }
 
     const seekBy = (offsetSeconds) => {
@@ -366,6 +386,9 @@ export default function PlayerModal({
     }
 
     const adjustVolume = (delta) => {
+      if (player.muted()) {
+        player.muted(false)
+      }
       const current = player.volume()
       const next = Math.min(1, Math.max(0, current + delta))
       player.volume(next)
@@ -466,8 +489,12 @@ export default function PlayerModal({
 
     const handleVolumeChange = () => {
       if (resettingPlayerRef.current) return
+      const nextVolume = player.volume()
+      const nextMuted = player.muted()
+      audioStateRef.current = { volume: nextVolume, muted: nextMuted }
       try {
-        localStorage.setItem(VOLUME_STORAGE_KEY, String(player.volume()))
+        localStorage.setItem(VOLUME_STORAGE_KEY, String(nextVolume))
+        localStorage.setItem(MUTED_STORAGE_KEY, String(nextMuted))
       } catch {
         return
       }
@@ -482,14 +509,14 @@ export default function PlayerModal({
     player.on('volumechange', handleVolumeChange)
 
     return () => {
+      player.off('fullscreenchange', handleFullscreen)
+      player.off('volumechange', handleVolumeChange)
       // Stop per-video work before disposing the shared player, including on unmount.
-      stopSourceRef.current?.()
+      stopSourceRef.current?.({ disposing: true })
       setSubtitleSettingsOpen(false)
       setSubtitleSettingsHost((current) => (current === settingsHost ? null : current))
       window.removeEventListener('keydown', handleKeyDown, true)
       playerEl.removeEventListener('click', closeSubtitleSettingsOutside, true)
-      player.off('fullscreenchange', handleFullscreen)
-      player.off('volumechange', handleVolumeChange)
       player.dispose()
       setPlayer((current) => (current === player ? null : current))
     }
@@ -562,7 +589,7 @@ export default function PlayerModal({
     const handleEnded = () => onEndedRef.current?.()
     player.on('ended', handleEnded)
 
-    const stop = () => {
+    const stop = ({ disposing = false } = {}) => {
       if (activePlaybackRef.current !== playback) return
       activePlaybackRef.current = null
       previewDisplay?.setSource(null)
@@ -578,21 +605,22 @@ export default function PlayerModal({
       player.autoplay(false)
       player.pause()
       player.controls(false)
-      // Unload the old source and its handler even if the next info request fails.
-      // reset() keeps the player/fullscreen container but resets audio and rate settings.
-      // Video.js synchronously fires volumechange at 1.0 during reset(), while restoring
-      // volume only queues an async DOM event that may not fire before dispose().
-      const volume = player.volume()
-      const muted = player.muted()
-      const playbackRate = player.playbackRate()
-      resettingPlayerRef.current = true
-      try {
-        player.reset()
-        player.volume(volume)
-        player.muted(muted)
-        player.playbackRate(playbackRate)
-      } finally {
-        resettingPlayerRef.current = false
+      if (!disposing && !player.isDisposed()) {
+        // Unload the old source and its handler even if the next info request fails.
+        // reset() keeps the player/fullscreen container but resets audio and rate settings.
+        // Video.js synchronously fires volumechange at 1.0 during reset(), while restoring
+        // volume only queues an async DOM event that may not fire before dispose().
+        const { volume, muted } = audioStateRef.current
+        const playbackRate = player.playbackRate()
+        resettingPlayerRef.current = true
+        try {
+          player.reset()
+          player.volume(volume)
+          player.muted(muted)
+          player.playbackRate(playbackRate)
+        } finally {
+          resettingPlayerRef.current = false
+        }
       }
     }
     stopSourceRef.current = stop
